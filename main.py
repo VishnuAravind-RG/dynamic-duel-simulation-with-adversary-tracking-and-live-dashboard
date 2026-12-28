@@ -25,6 +25,7 @@ Dashboard Features:
 """
 
 import streamlit as st
+from duel_replay import replay
 import numpy as np
 import pandas as pd
 import time
@@ -539,18 +540,6 @@ if 'initialized' not in st.session_state:
     st.session_state.system_uptime = time.time()
     st.session_state.show_victory = False
     st.session_state.victor = "YOUR FLEET"
-    # Precompute paths for duel arena using base_env
-    start = (0, 0)
-    goal = (9, 9)
-    finder = AStarPathfinder(st.session_state.base_env.grid)
-    st.session_state.user_path = finder.find_path(start, goal)
-    if not st.session_state.user_path:
-        st.session_state.user_path = [(0,0), (1,0), (2,0), (3,0), (4,0), (5,0), (6,0), (7,0), (8,0), (9,0), (9,1), (9,2), (9,3), (9,4), (9,5), (9,6), (9,7), (9,8), (9,9)]
-    adv_path = st.session_state.user_path.copy()
-    if len(adv_path) > 3:
-        idx = random.randint(1, len(adv_path)-2)
-        adv_path.insert(idx, (adv_path[idx][0]+1, adv_path[idx][1]))
-    st.session_state.adversary_path = adv_path
     st.session_state.initialized = True
 
 # Sidebar
@@ -567,9 +556,10 @@ with st.sidebar:
             st.success("Updated")
     st.markdown("---")
     st.markdown("### 🎲 Reproducibility")
-    seed = st.number_input("Random seed", value=st.session_state.random_seed, step=1)
+    seed = st.number_input("Random seed", value=st.session_state.random_seed, min_value=0, max_value=4294967295, step=1)
     if seed != st.session_state.random_seed:
         st.session_state.random_seed = seed
+        st.session_state.show_victory = False
         random.seed(seed)
         np.random.seed(seed)
         st.session_state.benchmark = BenchmarkEngine(
@@ -628,92 +618,48 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs([
 # ---------- Tab 1: Duel Arena ----------
 with tab1:
     st.markdown("# ⚔️ Fleet Duel Arena — 3D Real-Time")
-    if st.session_state.show_victory:
-        st.balloons()
-        if st.session_state.victor == "YOUR FLEET":
-            st.success("""
-            ### 🏆 VICTORY!
-            Your Fleet Dominates!
-            - Mission Complete
-            - Performance: Elite
-            - Accuracy: 99.9%
-            """)
-        else:
-            st.error("""
-            ### ⚠️ DEFEAT!
-            Adversary Claims Victory
-            """)
-        if st.button("Continue to Arena"):
-            st.session_state.show_victory = False
-            st.rerun()
-    else:
-        col1, col2, col3 = st.columns(3)
-        with col1:
-            st.markdown("### 🚛 YOUR FLEET")
-            delay = 0.3
-            st.metric("Path Length", len(st.session_state.user_path))
-            st.metric("Delay Prob", f"{delay:.2%}")
-        with col2:
-            st.markdown("### 🧠 ADVERSARY")
-            st.metric("Path Length", len(st.session_state.adversary_path))
-            st.metric("Delay Prob", f"{delay+0.1:.2%}")
-        with col3:
-            st.markdown("### 🏆 PREDICTION")
-            if random.random() > 0.5:
-                st.success("YOU WIN!")
-            else:
-                st.error("ADVERSARY WINS!")
-
-        st.markdown("---")
-        if st.button("🚀 INITIATE DUEL", type="primary", use_container_width=True):
-            user_path = st.session_state.user_path
-            adv_path = st.session_state.adversary_path
-            grid = st.session_state.base_env.grid
-            building_heights = np.random.randint(0, 30, (10, 10))
-
+    grid = st.session_state.base_env.grid
+    try:
+        race = replay(grid, int(seed))
+    except ValueError as error:
+        race = None
+        st.warning(str(error))
+    if race:
+        user_steps, adv_steps = race['user'], race['adversary']
+        user_path = [item['cell'] for item in user_steps]
+        adv_path = [item['cell'] for item in adv_steps]
+        st.caption("Fewest moves vs full traffic knowledge. Each move costs 100 plus "
+                   "the destination cell's delay (0–100). Lower final cost wins.")
+        left, right = st.columns(2)
+        left.metric("Your fleet · shortest", f"{len(user_path)-1} moves")
+        right.metric("Adversary · traffic-aware", f"{len(adv_path)-1} moves")
+        st.download_button("Download replay JSON", json.dumps(race, indent=2),
+                           file_name=f"duel-{seed}.json", mime="application/json")
+        if st.session_state.show_victory:
+            st.success(f"Result · {race['winner']} | Your cost {user_steps[-1]['total']} "
+                       f"· Adversary cost {adv_steps[-1]['total']}")
+            if st.button("Return to arena"):
+                st.session_state.show_victory = False
+                st.rerun()
+        if st.button("Play seeded duel", type="primary", use_container_width=True):
+            building_heights = np.random.default_rng(seed).integers(0, 30, (len(grid), len(grid[0])))
+            static_layers = [create_3d_building_layer(grid, building_heights)]
+            for path, color in [(user_path, [0, 255, 0]), (adv_path, [255, 0, 255])]:
+                layer = create_path_layer(path, color, 8)
+                if layer:
+                    static_layers.append(layer)
             map_placeholder = st.empty()
             metrics_placeholder = st.empty()
-
-            max_steps = max(len(user_path), len(adv_path))
-            if max_steps == 0:
-                st.error("No valid path found for duel.")
-                st.stop()
-
-            user_cum = 0
-            adv_cum = 0
-            u_avg = 0.5
-            a_avg = 0.5
-
+            max_steps = max(len(user_steps), len(adv_steps))
             for step in range(max_steps):
-                if step < len(user_path):
-                    ur, uc = user_path[step]
-                    u_lat, u_lon = grid_to_gps(ur, uc)
-                    user_cong = random.uniform(0.2, 0.7)
-                    user_cum += user_cong
-                    u_avg = user_cum / (step + 1)
-                else:
-                    ur, uc = user_path[-1]
-                    u_lat, u_lon = grid_to_gps(ur, uc)
-                    u_avg = user_cum / len(user_path)
-
-                if step < len(adv_path):
-                    ar, ac = adv_path[step]
-                    a_lat, a_lon = grid_to_gps(ar, ac)
-                    adv_cong = random.uniform(0.3, 0.9)
-                    adv_cum += adv_cong
-                    a_avg = adv_cum / (step + 1)
-                else:
-                    ar, ac = adv_path[-1]
-                    a_lat, a_lon = grid_to_gps(ar, ac)
-                    a_avg = adv_cum / len(adv_path)
-
-                layers = [create_3d_building_layer(grid, building_heights)]
-                path_user = create_path_layer(user_path, [0, 255, 0], 8)
-                if path_user:
-                    layers.append(path_user)
-                path_adv = create_path_layer(adv_path, [255, 0, 255], 8)
-                if path_adv:
-                    layers.append(path_adv)
+                user = user_steps[min(step, len(user_steps) - 1)]
+                adv = adv_steps[min(step, len(adv_steps) - 1)]
+                ur, uc = user['cell']
+                ar, ac = adv['cell']
+                u_lat, u_lon = grid_to_gps(ur, uc)
+                a_lat, a_lon = grid_to_gps(ar, ac)
+                u_avg = user['traffic'] / 100
+                layers = list(static_layers)
                 layers.append(create_scatter_layer([{'lat': u_lat, 'lon': u_lon}], [0, 255, 0], 150))
                 layers.append(create_scatter_layer([{'lat': a_lat, 'lon': a_lon}], [255, 0, 255], 150))
 
@@ -741,10 +687,9 @@ with tab1:
                 with metrics_placeholder.container():
                     st.markdown("### 🔥 LIVE METRICS")
                     colA, colB, colC = st.columns(3)
-                    colA.metric("Your Congestion", f"{u_avg:.2%}")
-                    colB.metric("Adversary Congestion", f"{a_avg:.2%}")
-                    lead = "YOU" if u_avg < a_avg else "ADV" if u_avg > a_avg else "TIE"
-                    colC.metric("Leader", lead)
+                    colA.metric("Your cost", user['total'])
+                    colB.metric("Adversary cost", adv['total'])
+                    colC.metric("Your cell delay", user['traffic'])
                     st.progress((step+1)/max_steps, f"Step {step+1}/{max_steps}")
 
                 if step % 3 == 0:
@@ -760,7 +705,7 @@ with tab1:
 
             st.session_state.missions_completed += 1
             st.session_state.show_victory = True
-            st.session_state.victor = "YOUR FLEET" if u_avg < a_avg else "ADVERSARY"
+            st.session_state.victor = race['winner']
             st.rerun()
 
 # ---------- Tab 2: Benchmark & Statistics ----------
