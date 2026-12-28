@@ -211,3 +211,21 @@ Research Interests:
 ## License
 
 MIT License
+## Replay a duel offline
+
+From the repository root with Python 3.10+, run the following with no external packages.
+
+```sh
+python duel_replay.py
+python -m unittest test_duel_replay
+```
+
+The JSON demo uses seed 42 and a 3×3 grid with a blocked centre. The shortest-path fleet takes four moves costing 570 units. The traffic-aware fleet also takes four moves but pays 469. Each entered cell costs 100 plus its seeded delay from 0 through 100. The starting point costs zero. A disconnected map produces an error instead of a route through obstacles.
+
+For the interactive version, install the project requirements in a compatible environment and run `streamlit run main.py`. Open Duel Arena, choose a seed, play the race or download its JSON. The dashboard uses a larger grid than the CLI example. To reproduce a saved arena file named `race.json` from the repository root, run
+
+```sh
+python -c "import json; from duel_replay import replay; r=json.load(open('race.json')); assert json.loads(json.dumps(replay(r['grid'], r['seed']))) == r; print('Replay matched')"
+```
+
+Both routes use the existing A* implementation on the same obstacle grid. The adversary knows the full cost field and can always match or improve on the shortest route. A common corridor gives a tie. This is an illustration of the value of traffic information, separate from the RL benchmark. Static map layers are built once per race. The local random stream keeps reruns independent of other tabs.
