@@ -42,3 +42,29 @@ class DuelTests(unittest.TestCase):
                     self.assertEqual(self.grid[r][c], 0)
                     self.assertEqual(abs(r-y) + abs(c-x), 1)
                     self.assertEqual(current['total'] - previous['total'], 100 + current['traffic'])
+
+
+class SavedRaceTests(unittest.TestCase):
+    def test_dashboard_float_grid(self):
+        import json
+        from duel_replay import verify, timeline
+        race = replay([[0.0, 0.0], [1.0, 0.0]], 0)
+        self.assertEqual(verify(json.dumps(race).encode()), race)
+        self.assertEqual([r['Cost gap'] for r in timeline(race)], [0, 0, 0])
+
+    def test_corruption_and_limits(self):
+        import json
+        from duel_replay import verify, MAX_BYTES
+        race = replay([[0, 0]], 1)
+        race['user'][1]['total'] += 1
+        for data in (json.dumps(race), b'\xff', '[', '{}', ' ' * (MAX_BYTES+1),
+                     '{"grid":[null],"seed":2}', '{"grid":[[false]],"seed":2}',
+                     json.dumps(dict(grid=[[0]*10001], seed=1))):
+            with self.assertRaises(ValueError):
+                verify(data)
+
+    def test_finished_fleet_waits(self):
+        from duel_replay import timeline
+        steps = [dict(cell=(0, i), total=i*100) for i in range(3)]
+        rows = list(timeline(dict(user=steps[:2], adversary=steps)))
+        self.assertEqual(rows[-1]['Cost gap'], -100)

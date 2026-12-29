@@ -25,7 +25,7 @@ Dashboard Features:
 """
 
 import streamlit as st
-from duel_replay import replay
+from duel_replay import replay, timeline, verify, MAX_BYTES
 import numpy as np
 import pandas as pd
 import time
@@ -618,6 +618,19 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs([
 # ---------- Tab 1: Duel Arena ----------
 with tab1:
     st.markdown("# ⚔️ Fleet Duel Arena — 3D Real-Time")
+    with st.expander("Review a saved duel without animation"):
+        upload = st.file_uploader("Duel JSON (up to 1 MiB)", type=["json"])
+        if upload is not None:
+            try:
+                upload.seek(0)
+                saved = verify(upload.read(MAX_BYTES + 1))
+            except ValueError as error:
+                st.error(str(error))
+            else:
+                st.success(f"Replay matched · seed {saved['seed']} · {saved['winner']}")
+                st.caption("Gap = your cost minus rival cost. Positive values favour the rival. "
+                           "Cells use zero-based row and column. The live arena below is unchanged.")
+                st.dataframe(list(timeline(saved)), use_container_width=True)
     grid = st.session_state.base_env.grid
     try:
         race = replay(grid, int(seed))

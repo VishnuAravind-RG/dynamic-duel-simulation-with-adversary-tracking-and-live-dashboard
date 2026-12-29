@@ -229,3 +229,15 @@ python -c "import json; from duel_replay import replay; r=json.load(open('race.j
 ```
 
 Both routes use the existing A* implementation on the same obstacle grid. The adversary knows the full cost field and can always match or improve on the shortest route. A common corridor gives a tie. This is an illustration of the value of traffic information, separate from the RL benchmark. Static map layers are built once per race. The local random stream keeps reruns independent of other tabs.
+
+### Check a saved result and inspect its cost gap
+
+With Python 3.10+ in the project root, use a fresh filename for the fixture.
+
+```sh
+python duel_replay.py > sample-duel.json
+python duel_replay.py --verify sample-duel.json
+python -m unittest test_duel_replay
+```
+
+Expect `Replay matched · ADVERSARY · cost gap 101`. Changing a saved total makes the verifier exit with code 2. In Duel Arena, expand **Review a saved duel without animation** and upload the same file. The table starts at move zero and holds each finished fleet at its final cost. The verifier reruns both planners on the supplied grid and seed. This checks consistency only. Anyone can generate a new consistent file. Imports are limited to 1 MiB and 10,000 cells.

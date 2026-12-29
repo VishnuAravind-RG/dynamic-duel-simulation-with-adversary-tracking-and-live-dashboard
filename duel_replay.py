@@ -6,9 +6,11 @@ from algorithms.astar_pathfinder import AStarPathfinder
 
 
 def replay(grid, seed):
-    if not grid or not grid[0] or any(len(row) != len(grid[0]) for row in grid):
+    if (not isinstance(grid, list) or not grid or
+            any(not isinstance(row, list) or not row or len(row) != len(grid[0])
+                for row in grid)):
         raise ValueError("Supply a nonempty rectangular grid")
-    if any(cell not in (0, 1) for row in grid for cell in row):
+    if any(type(cell) not in (int, float) or cell not in (0, 1) for row in grid for cell in row):
         raise ValueError("Cells must be free (0) or blocked (1)")
     if type(seed) is not int or not 0 <= seed < 2**32:
         raise ValueError("Use an integer seed in 0..4294967295")
@@ -38,5 +40,50 @@ def replay(grid, seed):
     return dict(seed=seed, grid=grid, user=user, adversary=adversary, winner=winner)
 
 
+MAX_BYTES = 1_048_576
+
+
+def verify(data):
+    """Recompute from the saved map, independent of the current dashboard."""
+    if len(data) > MAX_BYTES:
+        raise ValueError("Replay exceeds 1 MiB")
+    try:
+        saved = json.loads(data)
+        if not isinstance(saved, dict) or not {'grid', 'seed'} <= saved.keys():
+            raise ValueError("Expected a duel export with grid and seed")
+        grid = saved['grid']
+        if isinstance(grid, list) and sum(len(row) for row in grid if isinstance(row, list)) > 10000:
+            raise ValueError("Replay exceeds 10,000 cells")
+        expected = replay(grid, saved['seed'])
+        if json.dumps(saved, sort_keys=True) != json.dumps(expected, sort_keys=True):
+            raise ValueError("Saved routes, costs or result disagree with the grid and seed")
+        return expected
+    except (UnicodeError, json.JSONDecodeError, RecursionError) as exc:
+        raise ValueError("Invalid replay JSON") from exc
+
+
+def timeline(race):
+    """Keep a finished fleet at its goal without charging extra moves."""
+    a, b = race['user'], race['adversary']
+    for move in range(max(len(a), len(b))):
+        user, rival = a[min(move, len(a)-1)], b[min(move, len(b)-1)]
+        yield {'Move': move, 'Your cell': str(user['cell']), 'Your cost': user['total'],
+               'Rival cell': str(rival['cell']), 'Rival cost': rival['total'],
+               'Cost gap': user['total'] - rival['total']}
+
+
 if __name__ == '__main__':
-    print(json.dumps(replay([[0, 0, 0], [0, 1, 0], [0, 0, 0]], 42), indent=2))
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--verify', metavar='RACE.json')
+    args = parser.parse_args()
+    if args.verify:
+        try:
+            with open(args.verify, 'rb') as stream:
+                race = verify(stream.read(MAX_BYTES + 1))
+            print(f"Replay matched · {race['winner']} · cost gap "
+                  f"{race['user'][-1]['total'] - race['adversary'][-1]['total']}")
+        except (ValueError, OSError) as exc:
+            parser.error(str(exc))
+    else:
+        print(json.dumps(replay([[0, 0, 0], [0, 1, 0], [0, 0, 0]], 42), indent=2))
